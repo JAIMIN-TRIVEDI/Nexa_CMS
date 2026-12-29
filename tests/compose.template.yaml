@@ -1,0 +1,69 @@
+name: nexa-ph6-fixture
+
+# Synthetic credentials only, never inherited from development.
+x-site: &site
+  image: wordpress:7.2.0-php8.3-apache
+  tmpfs:
+    - /var/www/html
+  volumes:
+    - ../backend/plugins/nexa-cms:/var/www/html/wp-content/plugins/nexa-cms:ro
+    - .:/tests:ro
+  environment: &runtime
+    NEXA_TEST: '1'
+    WORDPRESS_DB_HOST: testdb:3306
+    WORDPRESS_DB_NAME: nexa_db
+    WORDPRESS_TABLE_PREFIX: nexa_
+    WORDPRESS_DB_USER: nexa_app
+    WORDPRESS_DB_PASSWORD: "__APP__"
+    WORDPRESS_CONFIG_EXTRA: |
+      define('WP_HOME', 'http://127.0.0.1:18085');
+      define('WP_SITEURL', WP_HOME);
+      define('WP_HTTP_BLOCK_EXTERNAL', true);
+      define('DISABLE_WP_CRON', true);
+
+services:
+  testdb:
+    image: mariadb:10.11.19
+    tmpfs:
+      - /var/lib/mysql
+    environment:
+      MARIADB_DATABASE: nexa_db
+      MARIADB_USER: nexa_migrator
+      MARIADB_PASSWORD: "__MIGRATOR__"
+      MARIADB_RANDOM_ROOT_PASSWORD: '1'
+    volumes:
+      - ./accounts.sql:/docker-entrypoint-initdb.d/accounts.sql:ro
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+  setup:
+    <<: *site
+    depends_on:
+      testdb:
+        condition: service_healthy
+    environment:
+      <<: *runtime
+      WORDPRESS_DB_USER: nexa_migrator
+      WORDPRESS_DB_PASSWORD: "__MIGRATOR__"
+    entrypoint: ["/bin/bash", "-ec"]
+    command:
+      - |
+        docker-ensure-installed.sh
+        php /tests/install.php
+        php wp-content/plugins/nexa-cms/bin/migrate.php --apply
+        php wp-content/plugins/nexa-cms/bin/migrate.php --apply
+        php wp-content/plugins/nexa-cms/bin/migrate.php --check
+  wordpress:
+    <<: *site
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:18085:80"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost/?rest_route=/nexa/v1"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
