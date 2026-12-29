@@ -1,0 +1,48 @@
+
+# Environment secrets
+.env
+.env.*
+!.env.example
+
+# Node.js
+node_modules/
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+
+# Build output
+dist/
+build/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Testing
+coverage/
+playwright-report/
+test-results/
+
+# IDE
+.vscode/
+.idea/
+
+# Operating system
+.DS_Store
+Thumbs.db
+
+# Temporary files
+*.tmp
+*.bak
+
+# Local database migration credentials
+.secrets/
+
+
+# Local database snapshots and pre-edit recovery copies
+/*.sql
+*.sql.gz
+*.before-bom-fix
+*.backup-*
+/tests/compose.yaml
+/tests/accounts.sql

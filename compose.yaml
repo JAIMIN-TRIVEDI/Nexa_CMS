@@ -1,0 +1,83 @@
+﻿
+services:
+  database:
+    image: mariadb:10.11.19
+    container_name: nexa-database
+    restart: unless-stopped
+
+    environment:
+      MARIADB_DATABASE: ${DB_NAME}
+      MARIADB_USER: ${DB_USER}
+      MARIADB_PASSWORD: ${DB_PASSWORD}
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+
+    volumes:
+      - database_data:/var/lib/mysql
+
+    networks:
+      - nexa-network
+
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  wordpress:
+    image: wordpress:7.2.0-php8.3-apache
+    container_name: nexa-wordpress
+    restart: unless-stopped
+
+    depends_on:
+      database:
+        condition: service_healthy
+
+    ports:
+      - "127.0.0.1:8085:80"
+
+    environment:
+      WORDPRESS_DB_HOST: database:3306
+      WORDPRESS_DB_NAME: ${DB_NAME}
+      WORDPRESS_DB_USER: ${DB_USER}
+      WORDPRESS_DB_PASSWORD: ${DB_PASSWORD}
+      WORDPRESS_TABLE_PREFIX: nexa_
+      WORDPRESS_DEBUG: "1"
+
+    volumes:
+      - wordpress_data:/var/www/html
+      - ./backend/plugins/nexa-cms:/var/www/html/wp-content/plugins/nexa-cms
+
+    networks:
+      - nexa-network
+
+  migrator:
+    image: wordpress:7.2.0-php8.3-apache
+    profiles: ["migration"]
+    restart: "no"
+
+    depends_on:
+      database:
+        condition: service_healthy
+
+    env_file:
+      - ./.secrets/migrator-compose.env
+
+    volumes:
+      - wordpress_data:/var/www/html
+      - ./backend/plugins/nexa-cms:/var/www/html/wp-content/plugins/nexa-cms
+
+    networks:
+      - nexa-network
+
+    entrypoint:
+      - php
+      - /var/www/html/wp-content/plugins/nexa-cms/bin/migrate.php
+volumes:
+  database_data:
+  wordpress_data:
+
+networks:
+  nexa-network:
+    driver: bridge
+
