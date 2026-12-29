@@ -1,0 +1,4 @@
+# Preserve local recovery copies without serving their source over HTTP.
+<FilesMatch "\.(before-bom-fix|backup-[0-9-]+|bak)$">
+    Require all denied
+</FilesMatch>
