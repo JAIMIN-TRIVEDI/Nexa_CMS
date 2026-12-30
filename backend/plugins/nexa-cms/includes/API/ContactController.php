@@ -19,31 +19,19 @@ final class Nexa_CMS_Contact_Controller
     {
         global $wpdb;
 
-        // Read submitted values.
-        $raw_name = $request->get_param('name');
-        $raw_email = $request->get_param('email');
-        $raw_subject = $request->get_param('subject');
-        $raw_message = $request->get_param('message');
-
-        // Reject unexpected data types.
-        if (
-            !is_string($raw_name) ||
-            !is_string($raw_email) ||
-            !is_string($raw_subject) ||
-            !is_string($raw_message)
-        ) {
-            return new WP_Error(
-                'nexa_invalid_input',
-                'Please provide valid contact form information.',
-                ['status' => 400]
-            );
+        $body = Nexa_CMS_Request_Policy::body($request, 'contact');
+        if (is_wp_error($body)) {
+            return $body;
         }
-
-        // Sanitize input on the server.
-        $name = sanitize_text_field(trim($raw_name));
-        $email = sanitize_email(trim($raw_email));
-        $subject = sanitize_key(trim($raw_subject));
-        $message = sanitize_textarea_field(trim($raw_message));
+        foreach (['name', 'email', 'subject', 'message'] as $key) {
+            if (!Nexa_CMS_Request_Policy::text($body[$key] ?? null)) {
+                return new WP_Error('nexa_invalid_input', 'Invalid contact fields.', ['status' => 400]);
+            }
+        }
+        $name = sanitize_text_field(trim($body['name']));
+        $email = trim($body['email']);
+        $subject = trim($body['subject']);
+        $message = sanitize_textarea_field(trim($body['message']));
 
         // Validate the name.
         $name_length = self::text_length($name);
@@ -58,7 +46,7 @@ final class Nexa_CMS_Contact_Controller
 
         // Validate the email.
         if (
-            strlen($email) > 254 ||
+            strlen($email) > 254 || sanitize_email($email) !== $email ||
             !is_email($email)
         ) {
             return new WP_Error(
@@ -101,25 +89,31 @@ final class Nexa_CMS_Contact_Controller
         $table_name = $wpdb->prefix . 'contact_submissions';
 
         // Persist the submission.
-        $inserted = $wpdb->insert(
-            $table_name,
-            [
-                'submission_id' => $submission_id,
-                'name' => $name,
-                'email' => $email,
-                'subject' => $subject,
-                'message' => $message,
-                'status' => 'new',
-            ],
-            [
-                '%s',
-                '%s',
-                '%s',
-                '%s',
-                '%s',
-                '%s',
-            ]
-        );
+        // Prevent database diagnostics from including personal data.
+        $previous = $wpdb->suppress_errors();
+        try {
+            $inserted = $wpdb->insert(
+                $table_name,
+                [
+                    'submission_id' => $submission_id,
+                    'name' => $name,
+                    'email' => $email,
+                    'subject' => $subject,
+                    'message' => $message,
+                    'status' => 'new',
+                ],
+                [
+                    '%s',
+                    '%s',
+                    '%s',
+                    '%s',
+                    '%s',
+                    '%s',
+                ]
+            );
+        } finally {
+            $wpdb->suppress_errors($previous);
+        }
 
         if ($inserted === false) {
             error_log('Nexa CMS: Contact submission could not be stored.');

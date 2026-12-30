@@ -28,6 +28,8 @@ require_once NEXA_CMS_PATH . 'includes/Database/TransactionManager.php';
 require_once NEXA_CMS_PATH . 'includes/Database/RevisionRepository.php';
 require_once NEXA_CMS_PATH . 'includes/Database/DraftRepository.php';
 require_once NEXA_CMS_PATH . 'includes/Database/WorkflowRepository.php';
+require_once NEXA_CMS_PATH . 'includes/API/RequestPolicy.php';
+add_filter('rest_pre_dispatch', [Nexa_CMS_Request_Policy::class, 'before_dispatch'], 1, 3);
 require_once NEXA_CMS_PATH . 'includes/API/ContactController.php';
 require_once NEXA_CMS_PATH . 'includes/Content/SectionSchema.php';
 require_once NEXA_CMS_PATH . 'includes/Content/PageMetadata.php';
@@ -35,6 +37,8 @@ require_once NEXA_CMS_PATH . 'includes/Content/PageContentService.php';
 require_once NEXA_CMS_PATH . 'includes/API/ContentController.php';
 require_once NEXA_CMS_PATH . 'includes/Security/PagePermissionService.php';
 require_once NEXA_CMS_PATH . 'includes/Security/RoleManager.php';
+require_once NEXA_CMS_PATH . 'includes/Security/SessionSecurity.php';
+Nexa_CMS_Session_Security::register();
 require_once NEXA_CMS_PATH . 'includes/Admin/PagePermissionsAdmin.php';
 require_once NEXA_CMS_PATH . 'includes/Admin/PageBuilderAdmin.php';
 

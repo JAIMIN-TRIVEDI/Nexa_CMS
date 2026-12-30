@@ -24,13 +24,12 @@ final class Nexa_CMS_Page_Permissions_Admin
         self::authorize_request();
         check_admin_referer('nexa_grant_page_permission');
 
-        $user_id = absint($_POST['user_id'] ?? 0);
-        $page_id = absint($_POST['page_id'] ?? 0);
+        [$user_id, $page_id, $scope] = self::assignment_input();
 
         $result = Nexa_CMS_Page_Permission_Service::grant(
             $user_id,
             $page_id,
-            sanitize_key($_POST['scope'] ?? 'editor')
+            $scope
         );
 
         if (is_wp_error($result)) {
@@ -49,13 +48,12 @@ final class Nexa_CMS_Page_Permissions_Admin
         self::authorize_request();
         check_admin_referer('nexa_revoke_page_permission');
 
-        $user_id = absint($_POST['user_id'] ?? 0);
-        $page_id = absint($_POST['page_id'] ?? 0);
+        [$user_id, $page_id, $scope] = self::assignment_input();
 
         $result = Nexa_CMS_Page_Permission_Service::revoke(
             $user_id,
             $page_id,
-            sanitize_key($_POST['scope'] ?? 'editor')
+            $scope
         );
 
         if (is_wp_error($result)) {
@@ -67,6 +65,23 @@ final class Nexa_CMS_Page_Permissions_Admin
         }
 
         self::redirect('revoked');
+    }
+
+    private static function assignment_input(): array
+    {
+        $user = $_POST['user_id'] ?? null;
+        $page = $_POST['page_id'] ?? null;
+        $scope = $_POST['scope'] ?? 'editor';
+        foreach ([$user, $page] as $value) {
+            if (!is_string($value) || !preg_match('/^[1-9][0-9]*$/D', $value)
+                || (string) (int) $value !== $value) {
+                wp_die('Invalid assignment identifier.', 'Invalid request', ['response' => 400]);
+            }
+        }
+        if (!in_array($scope, ['editor', 'reviewer', 'publisher'], true)) {
+            wp_die('Invalid assignment scope.', 'Invalid request', ['response' => 400]);
+        }
+        return [(int) $user, (int) $page, $scope];
     }
 
     private static function authorize_request(): void

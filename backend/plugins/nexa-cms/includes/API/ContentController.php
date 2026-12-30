@@ -36,19 +36,22 @@ final class Nexa_CMS_Content_Controller
             'permission_callback' => static fn() => is_user_logged_in(),
             'callback' => static function (WP_REST_Request $request) use ($action) {
                 $params = $request->get_url_params();
+                foreach (['page_id', 'revision_id'] as $key) {
+                    if (isset($params[$key]) && (int) $params[$key] > 9007199254740991) {
+                        return new WP_Error('nexa_id', 'Invalid identifier.', ['status' => 400]);
+                    }
+                }
                 $page = (int) ($params['page_id'] ?? 0);
-                $body = $request->get_json_params() ?? [];
-                // Associative JSON decoding otherwise turns an empty object into an empty section list.
-                if ($action === 'save' && !is_array(json_decode($request->get_body())->sections ?? null)) {
-                    return new WP_Error('nexa_sections', 'A JSON sections list is required.', ['status' => 400]);
-                }
-                if (!is_array($body)) {
-                    return new WP_Error('nexa_json', 'Expected a JSON object.', ['status' => 400]);
-                }
-                $id = isset($params['revision_id']) ? (int) $params['revision_id']
-                    : (is_int($body['revisionId'] ?? null) ? $body['revisionId'] : 0);
                 if ($page && !Nexa_CMS_Workflow_Service::allowed($action === 'get' ? 'save' : $action, $page)) {
                     return Nexa_CMS_Workflow_Service::denied();
+                }
+                $body = Nexa_CMS_Request_Policy::body($request, $action);
+                if (is_wp_error($body)) {
+                    return $body;
+                }
+                $id = (int) ($params['revision_id'] ?? $body['revisionId'] ?? 0);
+                if (isset($body['revisionId']) && $id !== $body['revisionId']) {
+                    return new WP_Error('nexa_id', 'Revision identifiers differ.', ['status' => 400]);
                 }
                 return match ($action) {
                     'get' => Nexa_CMS_Page_Content_Service::get($page),
@@ -64,7 +67,9 @@ final class Nexa_CMS_Content_Controller
 
     public static function prevent_caching($response, $server, $request)
     {
-        if (str_starts_with($request->get_route(), '/nexa/v1/')) {
+        if (str_starts_with(strtolower($request->get_route()), '/nexa/v1/')) {
+            $response->header('X-Content-Type-Options', 'nosniff');
+            $response->header('Referrer-Policy', 'no-referrer');
             $response->header('Cache-Control', 'private, no-store, max-age=0');
         }
         return $response;

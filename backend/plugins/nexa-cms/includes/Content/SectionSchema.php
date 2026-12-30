@@ -77,6 +77,9 @@ final class Nexa_CMS_Section_Schema
         $used_ids = [];
 
         foreach ($sections as $section) {
+            if (!self::bounded_text($section)) {
+                return new WP_Error('nexa_text', 'Invalid or oversized section text.');
+            }
             $result = self::validate_section($section);
 
             if (is_wp_error($result)) {
@@ -137,7 +140,7 @@ final class Nexa_CMS_Section_Schema
 
         if (
             !is_string($section['id']) ||
-            !preg_match('/^[a-zA-Z0-9_-]{1,80}$/', $section['id'])
+            !preg_match('/^[a-zA-Z0-9_-]{1,80}$/D', $section['id'])
         ) {
             return new WP_Error(
                 'nexa_invalid_section_id',
@@ -412,24 +415,14 @@ final class Nexa_CMS_Section_Schema
             }
 
             if ($field === 'email') {
-                $value = sanitize_email($value);
-
-                if (!is_email($value)) {
+                if (strlen($value) > 254 || sanitize_email($value) !== $value || !is_email($value)) {
                     return new WP_Error(
                         'nexa_invalid_contact_email',
                         'Contact email address is invalid.'
                     );
                 }
             } elseif ($field === 'buttonUrl') {
-                $value = esc_url_raw($value);
-
-                if (
-                    !$value || str_starts_with($value, '//') ||
-                    (
-                        !str_starts_with($value, '/') &&
-                        !str_starts_with($value, 'https://')
-                    )
-                ) {
+                if (!self::safe_link($value)) {
                     return new WP_Error(
                         'nexa_invalid_button_url',
                         'Button URLs must be relative paths or HTTPS URLs.'
@@ -448,5 +441,41 @@ final class Nexa_CMS_Section_Schema
         }
 
         return $validated;
+    }
+
+    // Bound text at every level, including service and capability lists.
+    private static function bounded_text(mixed $value, int $depth = 0, int $limit = 10000): bool
+    {
+        if ($depth > 6) {
+            return false;
+        }
+        if (is_array($value)) {
+            foreach ($value as $key => $item) {
+                if (!self::bounded_text($item, $depth + 1, $key === 'phone' ? 128 : 10000)) {
+                    return false;
+                }
+            }
+        }
+        if (!is_string($value)) {
+            return true;
+        }
+        return Nexa_CMS_Request_Policy::text($value)
+            && (function_exists('mb_strlen') ? mb_strlen($value, 'UTF-8') : preg_match_all('/./us', $value)) <= $limit;
+    }
+
+    private static function safe_link(string $url): bool
+    {
+        if ($url === '' || strlen($url) > 2048 || str_contains($url, '\\')
+            || preg_match('/[\s\p{Cc}]|%(?:00|0a|0d|5c)/iu', $url)
+            || esc_url_raw($url, ['https']) !== $url) {
+            return false;
+        }
+        if (str_starts_with($url, '/')) {
+            return !str_starts_with($url, '//');
+        }
+        $parts = wp_parse_url($url);
+        return str_starts_with($url, 'https://') && !empty($parts['host'])
+            && !isset($parts['user']) && !isset($parts['pass'])
+            && filter_var($parts['host'], FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) !== false;
     }
 }
