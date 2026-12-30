@@ -80,7 +80,7 @@ final class Nexa_CMS_Page_Content_Service
         $post = get_post($page);
         $workflow = Nexa_CMS_Workflow_Repository::get($page);
         $draft = Nexa_CMS_Draft_Repository::get($page);
-        if (is_wp_error($workflow) || is_wp_error($draft) || ($draft && !self::valid($draft))) {
+        if (is_wp_error($workflow) || is_wp_error($draft) || ($draft && (!self::valid($draft) || !Nexa_CMS_Audit::matches_draft($draft)))) {
             return new WP_Error('nexa_draft', 'Invalid or unavailable working draft.', ['status' => 500]);
         }
         $sections = $draft['payload']['sections'] ?? [];
@@ -98,8 +98,8 @@ final class Nexa_CMS_Page_Content_Service
         }
         $submit = Nexa_CMS_Workflow_Service::allowed('submit', $page);
         $feedback = $state === 'changes_requested' ? $wpdb->get_var($wpdb->prepare(
-            "SELECT reason FROM {$wpdb->prefix}workflow_events WHERE page_id=%d AND revision_id=%d
-             AND action IN ('request_changes','return') ORDER BY id DESC LIMIT 1", $page, $id
+            "SELECT reason FROM {$wpdb->prefix}workflow_events WHERE page_id=%d
+             AND action IN ('request_changes','return') ORDER BY id DESC LIMIT 1", $page
         )) : null;
         return ['success' => true, 'page' => [
             'id' => $page, 'pageId' => $page, 'title' => $post->post_title, 'slug' => $post->post_name,
@@ -125,11 +125,12 @@ final class Nexa_CMS_Page_Content_Service
                 SELECT MAX(id) FROM {$wpdb->prefix}workflow_events
                 WHERE page_id=p.ID AND action IN ('publish','restore','withdraw'))
              WHERE p.post_type='page' AND p.post_status='publish' AND p.post_password=''
-             AND p.post_parent=0 AND p.post_name=%s AND w.state <> 'withdrawn' AND w.withdrawn_at IS NULL
+             AND p.post_parent=0 AND p.post_name=%s AND w.withdrawn_at IS NULL AND w.withdrawn_by IS NULL
+             AND w.state IN ('published','draft','submitted_for_review','under_review','changes_requested','approved')
              AND e.action IN ('publish','restore') AND e.revision_id=w.published_revision_id", $slug
         ));
         $missing = new WP_Error('nexa_page_not_found', 'Published page unavailable.', ['status' => 404]);
-        if (!$row) {
+        if (!$row || !is_string($row->content_hash) || $row->post_name !== $slug) {
             return $missing;
         }
         $revision = self::verified((int) $row->ID, (int) $row->published_revision_id);

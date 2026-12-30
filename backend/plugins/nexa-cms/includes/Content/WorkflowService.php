@@ -34,6 +34,9 @@ final class Nexa_CMS_Workflow_Service
         if (!$user || $page < 1 || get_post_type($page) !== 'page') {
             return false;
         }
+        if (!isset(self::RIGHTS[$action]) && !in_array($action, ['history', 'return'], true)) {
+            return false;
+        }
         if (current_user_can('manage_options')) {
             return true;
         }
@@ -139,6 +142,9 @@ final class Nexa_CMS_Workflow_Service
             if ((int) ($workflow['workflow_version'] ?? 1) !== $expected) {
                 return self::conflict();
             }
+            if ($workflow && !Nexa_CMS_Audit::matches($workflow)) {
+                return self::conflict('Workflow evidence is inconsistent.');
+            }
             return $operation($post, $workflow);
         });
     }
@@ -184,7 +190,7 @@ final class Nexa_CMS_Workflow_Service
                 if (!$draft || $draft['draftVersion'] !== $body['expectedDraftVersion']) {
                     return self::conflict('Draft changed. Reload before submitting.');
                 }
-                if (!Nexa_CMS_Page_Content_Service::valid($draft)) {
+                if (!Nexa_CMS_Page_Content_Service::valid($draft) || !Nexa_CMS_Audit::matches_draft($draft)) {
                     return self::conflict('Invalid stored draft.');
                 }
                 $revision = Nexa_CMS_Revision_Repository::create($page, $draft['payload'], $actor);
