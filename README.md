@@ -1,5 +1,7 @@
 # Nexa Studio
 
+A full-stack content-managed website built using Next.js, WordPress, PHP and MariaDB.
+
 ## Source history
 
 The repository was first populated from the completed Phase 6 workspace.
@@ -8,7 +10,9 @@ objects were available. Individual commits can reference later files and
 do not represent original milestones or independently runnable releases.
 Local backups, environment files and credential-bearing fixtures stay outside Git.
 
-A full-stack content-managed website built using Next.js, WordPress, PHP and MariaDB.
+The complete Phase 6 baseline ends at `aa885f4`. Use
+`git log --reverse --format="%H %s" aa885f4..HEAD` to list subsequent work
+and `git diff --stat aa885f4 HEAD` to review the changes by file.
 
 ## Technology Stack
 
@@ -214,11 +218,11 @@ These are local verification results. They do not represent a complete automated
 |---|---|---|
 | Phase 1 | Project foundation and environment | Complete |
 | Phase 2 | Public website and shared UI | Complete |
-| Phase 3 | CMS architecture and Next.js integration | Implemented; additional security verification remains |
-| Phase 4 | User accounts and page-level permissions | Implemented; additional metadata/security verification remains |
+| Phase 3 | CMS architecture and Next.js integration | Implemented and locally verified |
+| Phase 4 | User accounts and page-level permissions | Implemented and locally verified |
 | Phase 5 | Admin editing experience and content APIs | Complete — implementation and listed local verification passed |
 | Phase 6 | Draft, review, approval and publishing workflow | PH6-02 through PH6-10 implemented and locally verified |
-| Phase 7 | Security and comprehensive testing | Upcoming |
+| Phase 7 | Security and comprehensive testing | PH7-01 through PH7-09 implemented and locally verified |
 | Phase 8 | Production preparation and deployment | Upcoming |
 
 ## Permission Model
@@ -229,7 +233,7 @@ Nexa Page Editor accounts require explicit page assignments. Administrators reta
 
 Page assignments are checked server-side and are not merely a user-interface restriction. The structured-content API uses WordPress page-edit capabilities and the Nexa page-permission service.
 
-The initial pages remain drafts until an authorized publisher activates an approved revision.
+A page stays private until an authorized publisher activates an approved revision.
 
 ## Documentation
 
@@ -241,7 +245,7 @@ Project documentation must be updated whenever implementation or architectural d
 
 ## Phase 6 workflow
 
-The four development pages are still drafts. Their preserved legacy sections load in **Pages → Nexa Page Builder**. Save a draft before submitting it. The first save creates a separate working copy. Reload on a conflict and reconcile edits before retrying.
+All four Nexa development pages were already published when Phase 7 began. Open **Pages → Nexa Page Builder** to edit a working copy. Pages without a working copy initially load preserved legacy sections. Save a draft before submitting it. The first save creates a separate working copy. Reload on a conflict and reconcile edits before retrying.
 
 An operator can explicitly provision the roles with the following commands. The second command also enables submission for **all** Nexa Page Editors. Omit it to keep existing editor privileges unchanged. Neither command assigns a user to a page.
 
@@ -276,30 +280,46 @@ curl.exe -I http://localhost:8085/wp-json/
 
 See [Section 19](docs/PHASE6_WORKFLOW_ARCHITECTURE.md#19-implementation-status-and-verification-record) for API fields, recovery, migration safeguards and limitations.
 
+## Phase 7 security and testing
+
+See [the security review](docs/PHASE6_WORKFLOW_ARCHITECTURE.md#20-phase-7-security-review-and-acceptance) for controls, corrected issues, evidence and operational limits. The database stays on schema 3. No existing site migration or user provisioning is needed for this update.
+
+WordPress revokes existing sessions when stored role membership or privileges change. Assignment checks remain live. API writes require JSON and reject unknown fields. Send only the two expected versions on submit. Contact requests are limited to 32 KiB and other Nexa requests to 1 MiB. Contact and page responses never need workflow metadata on the public frontend.
+
 ### Reproduce the local acceptance suite
 
-Use Docker Compose, Node 24, installed frontend dependencies and Edge. Run from the repository root. Build the frontend first using the commands above. The separate `nexa-ph6-fixture` project uses synthetic credentials, temporary filesystems and localhost ports 18085 and 18086. Run the render test once per fresh fixture because it creates a page named `home`. Omit `--render` for repeat runs using random slugs.
+Use Docker Compose, Node 24, installed frontend dependencies and Edge. Run from the repository root. Build the frontend first using the commands above. The separate `nexa-ph6-fixture` project uses synthetic credentials, temporary filesystems and localhost ports 18085 and 18086. The frontend security test uses 18087 and an ephemeral loopback port for its mock upstream. The setup helper creates missing test configuration on a fresh checkout and leaves an existing pair untouched. Keep local fixture files and database logs private. Run the render test once per fresh fixture because it creates a page named `home`. Omit `--render` for repeat runs using random slugs.
 
 ```powershell
 npm.cmd ci --prefix tests --ignore-scripts
 .\tests\initialize-fixture.ps1
 docker compose -f tests/compose.yaml up -d --wait
-docker compose -f tests/compose.yaml logs setup
+docker compose -f tests/compose.yaml logs setup | Select-String 'verification|Schema version'
 docker compose -f tests/compose.yaml exec -T wordpress php /tests/workflow.php
+docker compose -f tests/compose.yaml exec -T wordpress php /tests/security.php
+node tests/database.mjs
+node tests/session.mjs
 node tests/http.mjs --render
 node tests/browser.mjs
+node tests/frontend-security.mjs
 docker compose -f tests/compose.yaml down
 ```
 
 The final command discards only the test project's temporary site and database. Keep the explicit Compose file argument.
 
+Phase 7 passed **464 checks** across these suites. This includes the original 211 Phase 6 checks and 253 additions. The HTTP total includes production rendering and the contact round trip. The PHP submission helper now sends just the documented tokens. Reruns are counted once.
+
 | Local check | Result |
 |---|---|
 | PHP repository, service, permissions, REST and database checks | 161 passed |
-| Cookie, nonce, concurrent requests, TypeScript client and production rendering | 33 passed |
+| PHP validation, identity, authorization and evidence consistency | 96 passed |
+| Runtime and migration accounts, schema, triggers and CLI guards | 31 passed |
+| Real WordPress sessions, scopes, revocation and expiry | 70 passed |
+| HTTP, concurrent operations, contact, TypeScript client and production rendering | 53 passed |
+| Next.js security with isolated upstream responses | 36 passed |
 | Headless Edge builder and workflow assertions | 17 passed |
 | Fresh migration, repeat migration and schema check | Passed |
-| Plugin PHP lint and admin JavaScript syntax | 22 PHP files and 2 scripts passed |
+| PHP lint and JavaScript syntax | 24 plugin PHP files, 7 test PHP files and 7 scripts passed |
 | Frontend type check, lint and production build | Passed |
 
 ## Remaining work

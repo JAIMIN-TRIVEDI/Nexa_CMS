@@ -1,7 +1,7 @@
 # Nexa Studio — CMS Content Model
 
 **Status:** Structured content, page-level permissions and administrative page builder implemented; revision workflow implemented and locally verified  
-**Version:** 1.5
+**Version:** 1.6
 
 ## 1. Objective
 
@@ -378,3 +378,30 @@ all seven section types and both service formats. Rendering checks verified
 the home page before and after publication, withdrawal and restoration.
 README contains commands and counts. Production hardening and recovery
 drills remain operational work.
+
+## 14. Phase 7 validation boundaries
+
+Content schema version 1 is unchanged. The authenticated builder sends
+JSON objects with a list of sections. Items and capabilities must also be
+JSON lists, including when empty. Objects with numeric keys are rejected.
+Section IDs must match the entire 1–80 character identifier. Text is
+validated as UTF-8 and bounded at 10,000 Unicode characters per field,
+including nested items. The phone field allows 128 characters. Binary
+controls are rejected, with tab, carriage return and newline allowed in
+text. WordPress sanitizes section text before canonical serialization.
+
+CTA destinations allow a single leading slash or an HTTPS destination
+with a host, up to 2,048 bytes. Network-relative links, credentials,
+backslashes, whitespace, control characters and encoded CR, LF, NUL or
+backslash are rejected. The frontend validates the public slug, schema,
+section visibility, item limits and link destinations independently.
+Text is rendered with React escaping or escaped WordPress output.
+
+The contact form accepts name, email, subject and message in a JSON
+object up to 32 KiB. Next.js counts streamed bytes before parsing. PHP
+validates the same field set independently and rejects an invalid email
+or subject instead of converting it into a different accepted value.
+Contact records remain separate from content snapshots.
+
+See Section 20 of the workflow architecture and README for security
+testing, API limits and production considerations.

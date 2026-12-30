@@ -3,8 +3,10 @@
 **Document:** PHASE6_WORKFLOW_ARCHITECTURE.md  
 **Phase:** 6 — Draft, Review, Approval and Publishing  
 **Tickets:** PH6-01 through PH6-10  
-**Status:** PH6-02 through PH6-10 implemented and locally verified  
-**Version:** 1.1  
+**Status:** Phase 6 implemented with Phase 7 security review and local verification
+
+**Version:** 1.2
+
 **Authority:** Nexa Studio project architecture
 
 ---
@@ -912,8 +914,40 @@ Use the Section 13 routes with JSON, WordPress authentication and `X-WP-Nonce` f
 
 See README for exact commands. A fresh tmpfs WordPress and MariaDB fixture applied schema 3 twice and passed verification. The suite passed 161 PHP checks, 33 real HTTP/client/rendering checks and 17 headless Edge assertions. Coverage includes rollback after injected SQL failures, trigger rejection, assignment revocation, self-approval denial, wrong claims and hashes, historical restoration, withdrawal during replacement, simultaneous saves, approvals and publications, real REST nonce failures, all seven frontend section types and a production Next.js home page through approval, publication, withdrawal and restoration. TypeScript, ESLint, production build, PHP lint and JavaScript syntax checks passed.
 
-The persistent migrator passed --check. The runtime identity was refused by the migration runner. All four development pages remained drafts with unchanged structured metadata hashes. Four assignments, three accounts and two contacts remained. All four workflow tables remained empty. Development role provisioning was intentionally left to an operator.
+At Phase 6 verification time the persistent migrator passed --check. The runtime identity was refused by the migration runner. All four development pages remained drafts with unchanged structured metadata hashes. Four assignments, three accounts and two contacts remained. All four workflow tables remained empty. Development role provisioning was intentionally left to an operator.
 
 Before a future upgrade, take a unique consistent database backup including triggers and retain the matching plugin, WordPress volume and configuration securely. Verify the backup by restoring to an isolated server under the expected database name. Confirm trigger definers, schema, privileges and content before cutover. Run the explicit migrator only after a successful trial. DDL can commit independently. On interruption, suspend writes, inspect schema and triggers as the migrator, correct the cause and rerun --apply then --check. Never weaken runtime privileges or drop immutable evidence. For uncertain request outcomes reload history and versions before retrying. If rollback is necessary, keep the original database intact and validate a compatible recovery copy before switching. Reconcile any later events before cutover. Do not revert to metadata-backed public reads.
 
 To reverse plain-permalink routing remove only the marked Nexa REST block, or use the installer backup if the file has had no other edits. The local install created `.htaccess.nexa-12c7aee5cdab9a8d.bak`. The existing SQL backup restore was not exercised. Queues and history currently read complete scoped collections. Assess pagination and cache infrastructure before large deployments.
+
+## 20. Phase 7 security review and acceptance
+
+### 20.1 Findings and changes
+
+| Ticket | Finding and correction | Verification |
+|---|---|---|
+| PH7-01 | Existing logins could persist across changes to stored capabilities. WordPress session tokens are now destroyed on account membership or direct capability changes and for affected role members on role definition changes. Common invalid credential messages share one response. | Real cookie logins, HttpOnly, account and session nonce binding, server-side expiry, token destruction, role and capability changes. Login messages use synthetic WP errors through the actual filter. |
+| PH7-02 | Assignment forms previously coerced identifier and scope input. They now require positive decimal IDs and exact scopes. A current role never substitutes for a live page grant. | Administrator, editor, reviewer and publisher cases, unassigned pages, revocation during active review and publication, role restrictions and assignment rollback. |
+| PH7-03 | Some endpoints ignored surplus properties or used merged query/body fields. Nexa writes now read JSON objects and validate allowed keys, numeric bounds, exact hash format and agreement between route and body IDs. | Wrong verbs, malformed input, missing and conflicting fields, oversize requests, cache and error response assertions. |
+| PH7-04 | PHP associative decoding lost the distinction between empty lists and objects, and URL sanitization could turn malformed inputs into a different destination. Shape checks run before section validation. Field bounds, control checks and destination restrictions apply to structured data. | Nested objects, Unicode, inert markup, link formats, excess sizes, both service formats, all seven section types and contact validation. |
+| PH7-05 | Index names and trigger fragments were insufficient evidence of integrity. Verification now compares full ordered unique keys and trigger rules. The CLI checks its exact account and required grants, serializes applies with a named lock and rejects unknown versions. A healthy schema skips DDL. | Runtime CRUD allowlist, account refusal, trigger definitions, schema drift simulations, actual immutable record protection, fresh and repeated migration. |
+| PH7-06 | A historical approval could be mistaken for the current one if mutable pointers became inconsistent. Writes now compare workflow state, state-change count, publication pointer, review ownership and decision evidence. Draft reads and submission verify the last save actor, version and hash. Admin return feedback now survives clearing the active submission pointer. | Two revisions with identical content, mismatched pointers, ownership and version drift, administrator self-approval denial, concurrent saves, submissions, approvals and publications, failed SQL rollback. |
+| PH7-07 | The frontend accepted some malformed projections and read the whole contact request before validating it. It now checks slug, schema, visibility, link safety and response shape, rejects redirects, limits streamed contact bytes and sanitizes upstream errors. | Production Next.js against isolated WordPress and a separate local response fixture. All four page routes, cache controls, headers, escaping, contact and publication visibility. |
+| PH7-08 | The suite now shares PHP fixture helpers and adds dedicated security, database, session and frontend scenarios. | See README for the command sequence and counts. |
+| PH7-09 | The baseline and local verification records are separate from deployment assumptions. | Live read-only comparisons and operational constraints below. |
+
+### 20.2 Contracts and failure behavior
+
+- Existing WordPress cookie lifetimes and core REST nonce checks remain authoritative. Page assignments are evaluated on requests, so scope revocation takes effect without expiring unrelated sessions. Role changes require a fresh login. Never cache authenticated Nexa routes.
+- Send JSON writes with the Section 19.8 fields. Draft saves may include schemaVersion 1. Submission accepts only the two version fields. A revision action may repeat the same revisionId in JSON. Numeric tokens are safe JavaScript integers. Hashes are 64 lowercase hex characters. Unsupported media types return 415 and oversized requests return 413. A request can fail at WordPress routing or authentication before reaching the controller.
+- Contact requests accept only name, email, subject and message, up to 32 KiB. The WordPress limit for other Nexa requests is 1 MiB. These application limits complement transport limits. WordPress already has the raw request buffer when the dispatch filter runs.
+- All workflow state changes increment workflow_version once, starting at one. The service compares the stored counter with one plus the count of events that changed state. Grant, revoke and ordinary same-state draft saves do not advance the counter. Inconsistent evidence stops a transition. Investigate with read-only checks and backup comparisons before recovery. Never edit historical events to force agreement.
+- The public projection additionally rejects unknown workflow states, mismatched slugs, withdrawal flags and invalid submitter or approval evidence. Draft edits still cannot replace a live projection. WordPress and Next.js responses are tested for cache behavior. Next.js adds nosniff, a referrer policy, framing, base URI, plugin-object and form restrictions. These controls do not constitute a strict script policy.
+
+### 20.3 Verification boundary
+
+The previous Section 19.9 inventory is historical. At the beginning of Phase 7, pages 5–8 were already published. The site had five accounts, four editor assignments, four drafts, four workflow records, four immutable revisions, 31 workflow events and two contacts. The work did not publish, withdraw, reseed, change assignments or provision roles on this site. All four public page responses retained their original SHA-256 digests. Both original SQL backup digests were preserved.
+
+Schema 3 remains installed. The persistent migrator ran only --check. All mutating tests ran against the disposable project. Metadata drift tests substitute query results in the test process. The Edge suite uses two synthetic administrators, with individual role boundaries tested separately through PHP and HTTP. The frontend fixture deliberately supplies unusable upstream responses without touching production or development content.
+
+Local HTTP cannot establish production HTTPS, Secure cookie forwarding, HSTS, proxy or CDN behavior. Configure TLS, request limits, abuse prevention for public forms and logins, private log handling and debug settings at deployment. Review retention and revoke obsolete page assignments when changing responsibilities. Restore the original SQL dumps only in an isolated recovery exercise. Database administrators, arbitrary trusted PHP, a compromised host, load testing and independent penetration testing are outside this local acceptance record.
