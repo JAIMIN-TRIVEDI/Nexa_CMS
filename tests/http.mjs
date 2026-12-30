@@ -132,21 +132,60 @@ check("anonymous write denied", [401,403].includes((await request(draft, {}, inp
 check("missing nonce denied", [401,403].includes((await request(draft, { Cookie: author.Cookie }, input, "PUT")).status), true);
 check("invalid nonce denied", (await request(draft, { ...author, "X-WP-Nonce": "bad" }, input, "PUT")).status, 403);
 
+async function invalidRequest(label, path, method, body, expected, type = "application/json") {
+  const response = await fetch(origin + "/?rest_route=/nexa/v1/" + path, {
+    method, headers: { ...author, "Content-Type": type }, body, redirect: "error",
+  });
+  const error = await response.json();
+  check(label, [response.status, response.headers.get("cache-control")?.includes("no-store"),
+    response.headers.get("x-content-type-options"), typeof error.code,
+    /fixture-private|wp-content|SELECT .+ FROM |INSERT INTO |stack trace/i.test(JSON.stringify(error))],
+    [expected, true, "nosniff", "string", false]);
+}
+await invalidRequest("malformed JSON", draft, "PUT", "{", 400);
+await invalidRequest("invalid UTF-8", draft, "PUT", Buffer.from([0xff]), 400);
+await invalidRequest("content type", draft, "PUT", "{}", 415, "text/plain");
+await invalidRequest("wrong method", draft, "DELETE", undefined, 404);
+await invalidRequest("zero identifier", "pages/0/draft", "GET", undefined, 404);
+await invalidRequest("oversized identifier", "pages/99999999999999999999999/draft", "GET", undefined, 400);
+await invalidRequest("nonexistent revision", "workflow/revisions/99999999", "GET", undefined, 403);
+await invalidRequest("invalid revision", "workflow/revisions/wrong", "GET", undefined, 404);
+await invalidRequest("oversized draft", draft, "PUT", " ".repeat(1048577), 413);
+await invalidRequest("unexpected actor", draft, "PUT", JSON.stringify({ ...input, actor: "fixture-private" }), 400);
+await invalidRequest("private history is read only", base + "workflow-history", "POST", "{}", 404);
+await invalidRequest("oversized contact", "contact", "POST", " ".repeat(32769), 413);
+const contact = { name: "Nexa Test", email: "fixture@example.test", subject: "other", message: "Contact fixture message" };
+await invalidRequest("unexpected contact field", "contact", "POST", JSON.stringify({ ...contact, status: "fixture-private" }), 400);
+await invalidRequest("contact missing fields", "contact", "POST", "{}", 400);
+await invalidRequest("contact invalid subject", "contact", "POST", JSON.stringify({ ...contact, subject: "other!" }), 400);
+if (render) {
+  const response = await fetch("http://127.0.0.1:18086/api/contact", {
+    method: "POST", body: JSON.stringify(contact), headers: { "Content-Type": "application/json" },
+  });
+  const result = await response.json();
+  check("Next to WordPress contact", [response.status, result.success, typeof result.submissionId], [201, true, "string"]);
+}
 const saves = await Promise.all([author, reviewer].map(auth => request(draft, auth, input, "PUT")));
 check("simultaneous draft writes", saves.map(s => s.status).sort(), [200,409]);
 const saved = saves.find(s => s.status === 200).data.page;
 check("one draft version", saved.draftVersion, 1);
 check("draft private", await getPageBySlug(slug), null);
-const submit = await request(base + "submit", author, {
+const submissions = await Promise.all([1, 2].map(() => request(base + "submit", author, {
   expectedDraftVersion: saved.draftVersion,
   expectedWorkflowVersion: saved.workflowVersion,
-});
+})));
+check("simultaneous submissions", submissions.map(s => s.status).sort(), [200,409]);
+const submit = submissions.find(s => s.status === 200);
 check("submit", submit.status, 200);
 const { revisionId, contentHash } = submit.data;
 const revision = "workflow/revisions/" + revisionId + "/";
 const action = (name, auth, previous) => request(revision + name, auth, {
   contentHash, expectedWorkflowVersion: previous.data.workflowVersion,
 });
+await invalidRequest("conflicting revision IDs", revision + "claim", "POST", JSON.stringify({
+  contentHash, expectedWorkflowVersion: submit.data.workflowVersion, revisionId: revisionId + 1,
+}), 400);
+await invalidRequest("missing workflow version", revision + "claim", "POST", JSON.stringify({ contentHash }), 400);
 const claim = await action("claim", reviewer, submit);
 check("claim", claim.status, 200);
 const approvals = await Promise.all([1, 2].map(() => action("approve", reviewer, claim)));
@@ -166,6 +205,8 @@ const history = await request(base + "workflow-history", author);
 check("history authorized", history.status, 200);
 check("single publication event", history.data.events.filter(e => e.action === "publish").length, 1);
 await home("published", true);
+check("single submit and approval evidence", ["submit","approve"].map(
+  action => history.data.events.filter(e => e.action === action).length), [1, 1]);
 const withdrawal = await request(base + "withdraw", author, {
   revisionId, contentHash, reason: "Fixture withdrawal",
   expectedWorkflowVersion: publishes.find(p => p.status === 200).data.workflowVersion,
