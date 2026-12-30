@@ -45,17 +45,96 @@ and `git diff --stat aa885f4 HEAD` to review the changes by file.
 - `docker/` - Container-related configuration
 - `docs/` - Project documentation
 
+## Prerequisites
+
+- **Docker** and **Docker Compose** (for MariaDB, WordPress, and the database migrator)
+- **Node.js** (v24 recommended) and **npm**
+- **Git**
+
+## Environment Setup
+
+Before starting the backend or frontend, create the required local environment files (all secret/local env files are gitignored).
+
+### 1. Root backend environment (`.env`)
+
+Copy `.env.example` to `.env` in the repository root and replace the placeholder passwords:
+
+```bash
+cp .env.example .env
+```
+
+Required variables in `.env`:
+
+```env
+DB_NAME=nexa_db
+DB_USER=nexa_app
+DB_PASSWORD=replace_with_local_secret
+DB_ROOT_PASSWORD=replace_with_local_secret
+```
+
+### 2. Database migrator environment (`.secrets/migrator-compose.env`)
+
+The `migrator` service in `compose.yaml` (`migration` profile) reads `./.secrets/migrator-compose.env`. Create `.secrets/migrator-compose.env` with privileged database credentials for running schema migrations:
+
+```env
+WORDPRESS_DB_HOST=database:3306
+WORDPRESS_DB_NAME=nexa_db
+WORDPRESS_DB_USER=root
+WORDPRESS_DB_PASSWORD=replace_with_local_root_secret
+WORDPRESS_TABLE_PREFIX=nexa_
+WORDPRESS_DEBUG=1
+```
+
+Make sure `WORDPRESS_DB_NAME` and `WORDPRESS_DB_PASSWORD` match `DB_NAME` and `DB_ROOT_PASSWORD` (or your dedicated migrator account) in `.env`.
+
+### 3. Frontend environment (`frontend/.env.local`)
+
+The Next.js frontend requires `NEXA_WORDPRESS_URL` (see `frontend/src/lib/api/config.ts`). Create `frontend/.env.local`:
+
+```env
+NEXA_WORDPRESS_URL=http://localhost:8085
+```
+
 ## Local Development
 
-### Start backend
+### 1. Start backend services
+
+From the repository root:
 
 ```bash
 docker compose up -d
 ```
 
-WordPress: http://localhost:8085
+- WordPress: http://localhost:8085
+- MariaDB runs inside the Compose network (`database:3306`) with a healthcheck.
 
-### Start frontend
+### 2. Initial WordPress & plugin setup (fresh install only)
+
+1. Open http://localhost:8085 in your browser and complete the WordPress installation wizard.
+2. Log in to WordPress Admin (`/wp-admin`), go to **Plugins**, and activate **Nexa CMS**.
+3. Run the database migrator check and apply pending schema migrations:
+
+```bash
+docker compose run --rm --no-deps migrator --check
+docker compose run --rm --no-deps migrator --apply
+docker compose run --rm --no-deps migrator --check
+```
+
+4. Provision Nexa CMS roles (append `--editors` if you also want to enable submission for all Nexa Page Editors):
+
+```bash
+docker compose exec -T wordpress php wp-content/plugins/nexa-cms/bin/provision.php
+```
+
+5. (Optional) Install the REST routing rule if using plain permalinks:
+
+```bash
+docker compose exec -T -u www-data wordpress php wp-content/plugins/nexa-cms/bin/rest-routing.php
+```
+
+6. Create and publish the top-level pages (`home`, `about`, `services`, `contact`) using **Pages → Nexa Page Builder** and **Nexa Workflow** so the Next.js frontend has published content to render.
+
+### 3. Start frontend
 
 ```bash
 cd frontend
