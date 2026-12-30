@@ -2,11 +2,23 @@
 import { z } from "zod";
 import { apiConfig } from "./config";
 
+function validLink(value: string): boolean {
+    if (/[\s\\\p{Cc}]/u.test(value) || /%(?:0a|0d|00|5c)/i.test(value)) return false;
+    if (value.startsWith("/")) return !value.startsWith("//");
+    if (!/^https:\/\/[^/?#]/.test(value)) return false;
+    try {
+        const url = new URL(value);
+        return !url.username && !url.password;
+    } catch {
+        return false;
+    }
+}
+
 // Shared section fields
 const baseSection = {
-    id: z.string(),
-    visible: z.boolean(),
-    order: z.number().int(),
+    id: z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/),
+    visible: z.literal(true),
+    order: z.number().int().min(0).max(1000),
 };
 
 const itemSchema = z.object({
@@ -64,7 +76,7 @@ const servicesSchema = z.object({
     type: z.literal("services"),
     data: z.object({
         heading: z.string().optional(),
-        items: z.array(serviceItemSchema),
+        items: z.array(serviceItemSchema).max(30),
     }).strict(),
 }).strict();
 
@@ -73,7 +85,7 @@ const valuesSchema = z.object({
     type: z.literal("values"),
     data: z.object({
         heading: z.string().optional(),
-        items: z.array(itemSchema),
+        items: z.array(itemSchema).max(30),
     }).strict(),
 }).strict();
 
@@ -84,7 +96,7 @@ const ctaSchema = z.object({
         heading: z.string(),
         description: z.string(),
         buttonLabel: z.string(),
-        buttonUrl: z.string(),
+        buttonUrl: z.string().max(2048).refine(validLink),
     }).strict(),
 }).strict();
 
@@ -94,7 +106,7 @@ const contactDetailsSchema = z.object({
     data: z.object({
         email: z.string().email(),
         location: z.string(),
-        phone: z.string().optional(),
+        phone: z.string().refine((value) => [...value].length <= 128 && !/[\p{Cc}]/u.test(value)).optional(),
     }).strict(),
 }).strict();
 
@@ -115,11 +127,11 @@ export type PageSection = z.infer<typeof pageSectionSchema>;
 const wordpressPageResponseSchema = z.object({
     success: z.literal(true),
     page: z.object({
-        id: z.number().int(),
+        id: z.number().int().positive(),
         slug: z.string(),
         title: z.string(),
-        schemaVersion: z.number().int(),
-        sections: z.array(pageSectionSchema),
+        schemaVersion: z.literal(1),
+        sections: z.array(pageSectionSchema).max(50),
     }).strict(),
 }).strict();
 
@@ -142,6 +154,7 @@ export class WordPressAPIError extends Error {
 export async function getPageBySlug(
     slug: string,
 ): Promise<NexaPage | null> {
+    if (!/^[a-z0-9-]{1,200}$/.test(slug)) return null;
     const endpoint =
         `${apiConfig.wordpressUrl}/?rest_route=/nexa/v1/pages/${encodeURIComponent(slug)}`;
 
@@ -154,6 +167,7 @@ export async function getPageBySlug(
                 Accept: "application/json",
             },
             cache: "no-store",
+            redirect: "error",
             signal: AbortSignal.timeout(10000),
         });
     } catch {
@@ -186,7 +200,7 @@ export async function getPageBySlug(
 
     const parsed = wordpressPageResponseSchema.safeParse(payload);
 
-    if (!parsed.success) {
+    if (!parsed.success || parsed.data.page.slug !== slug) {
         throw new WordPressAPIError(
             "WordPress returned content that does not match the expected page schema.",
         );
