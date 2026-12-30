@@ -7,16 +7,55 @@ if (!defined('ABSPATH')) {
 final class Nexa_CMS_Schema
 {
     private const SCHEMA_VERSION = '3';
+    private const TRIGGER_BODY = "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Nexa CMS immutable record'";
+
+    public static function migration_account(): bool
+    {
+        global $wpdb;
+        if (PHP_SAPI !== 'cli' || $wpdb->prefix !== 'nexa_' ||
+            $wpdb->get_var("SELECT CURRENT_USER() = 'nexa_migrator@%' AND DATABASE() = 'nexa_db'") !== '1') {
+            return false;
+        }
+        $rows = $wpdb->get_results(
+            'SELECT GRANTEE, TABLE_SCHEMA, PRIVILEGE_TYPE FROM information_schema.SCHEMA_PRIVILEGES',
+            ARRAY_A
+        );
+        $grants = [];
+        foreach ($rows as $row) {
+            // MariaDB may escape literal underscores in the schema grant pattern.
+            if ($row['GRANTEE'] === "'nexa_migrator'@'%'" &&
+                in_array($row['TABLE_SCHEMA'], ['nexa_db', 'nexa\_db'], true)) {
+                $grants[] = $row['PRIVILEGE_TYPE'];
+            }
+        }
+        return !$wpdb->last_error && !array_diff(
+            ['SELECT', 'INSERT', 'UPDATE', 'CREATE', 'ALTER', 'INDEX', 'TRIGGER'], $grants
+        );
+    }
 
     public static function activate(): void
     {
+        if (!self::migration_account()) {
+            throw new RuntimeException('Migration account verification failed.');
+        }
+        $installed = (string) get_option('nexa_cms_schema_version', '0');
+        if (!ctype_digit($installed) || (int) $installed > (int) self::SCHEMA_VERSION) {
+            throw new RuntimeException('Unknown schema version. Refusing migration.');
+        }
+        // Avoid dbDelta issuing ALTERs on a healthy, already-installed schema.
+        if ($installed === self::SCHEMA_VERSION && self::verify_schema()) {
+            return;
+        }
+        if (self::missing_triggers() === null) {
+            throw new RuntimeException('Unexpected or unreadable immutable triggers.');
+        }
         self::create_contact_submissions_table();
         self::create_user_page_permissions_table();
         self::create_page_drafts_table();
         self::create_page_revisions_table();
         self::create_page_workflow_table();
         self::create_workflow_events_table();
-        self::ensure_immutability_triggers();
+        self::create_missing_triggers();
 
         if (!self::verify_schema()) {
             throw new RuntimeException(
@@ -24,7 +63,10 @@ final class Nexa_CMS_Schema
             );
         }
 
-        update_option('nexa_cms_schema_version', self::SCHEMA_VERSION);
+        if ($installed !== self::SCHEMA_VERSION &&
+            !update_option('nexa_cms_schema_version', self::SCHEMA_VERSION)) {
+            throw new RuntimeException('Could not record the verified schema version.');
+        }
     }
 
     public static function verify_installed_schema(): bool
@@ -65,98 +107,55 @@ final class Nexa_CMS_Schema
         ];
     }
 
-    private static function ensure_immutability_triggers(): void
+    // An empty list means verified. Null means an existing trigger is invalid
+    // or metadata is unavailable. Never attempt to replace unknown definitions.
+    private static function missing_triggers(): ?array
     {
         global $wpdb;
-
+        $missing = [];
         foreach (self::immutability_trigger_definitions() as $suffix => $definition) {
-            $trigger_name = $wpdb->prefix . $suffix;
-
-            $existing = $wpdb->get_row(
-                $wpdb->prepare(
-                    'SELECT TRIGGER_NAME, EVENT_MANIPULATION,
-                            ACTION_TIMING, EVENT_OBJECT_TABLE,
-                            ACTION_STATEMENT
-                     FROM information_schema.TRIGGERS
-                     WHERE TRIGGER_SCHEMA = DATABASE()
-                       AND TRIGGER_NAME = %s
-                     LIMIT 1',
-                    $trigger_name
-                ),
-                ARRAY_A
-            );
-
-            if ($existing) {
-                if (
-                    $existing['EVENT_MANIPULATION'] !== $definition['event'] ||
-                    $existing['ACTION_TIMING'] !== 'BEFORE' ||
-                    $existing['EVENT_OBJECT_TABLE'] !== $definition['table'] ||
-                    stripos($existing['ACTION_STATEMENT'], 'SIGNAL SQLSTATE') === false
-                ) {
-                    throw new RuntimeException(
-                        'An existing Nexa immutability trigger has an unexpected definition: '
-                        . $trigger_name
-                    );
-                }
-
+            $name = $wpdb->prefix . $suffix;
+            $row = $wpdb->get_row($wpdb->prepare(
+                'SELECT EVENT_MANIPULATION, ACTION_TIMING, EVENT_OBJECT_TABLE, ACTION_STATEMENT
+                 FROM information_schema.TRIGGERS
+                 WHERE TRIGGER_SCHEMA = DATABASE() AND TRIGGER_NAME = %s',
+                $name
+            ), ARRAY_A);
+            if ($wpdb->last_error) {
+                return null;
+            }
+            if (!$row) {
+                $missing[$name] = $definition;
                 continue;
             }
-
-            $table = $definition['table'];
-
-            $sql = "CREATE TRIGGER `{$trigger_name}`
-                    BEFORE {$definition['event']} ON `{$table}`
-                    FOR EACH ROW
-                    SIGNAL SQLSTATE '45000'
-                    SET MESSAGE_TEXT = 'Nexa CMS immutable record'";
-
-            if ($wpdb->query($sql) === false) {
-                throw new RuntimeException(
-                    'Could not create immutability trigger: ' . $trigger_name
-                );
+            $body = preg_replace('/\s+/', ' ', trim((string) $row['ACTION_STATEMENT']));
+            if ($row['EVENT_MANIPULATION'] !== $definition['event']
+                || $row['ACTION_TIMING'] !== 'BEFORE'
+                || $row['EVENT_OBJECT_TABLE'] !== $definition['table']
+                || $body !== self::TRIGGER_BODY) {
+                return null;
             }
         }
-
-        if (!self::verify_immutability_triggers()) {
-            throw new RuntimeException(
-                'Nexa CMS immutability trigger verification failed.'
-            );
-        }
+        return $missing;
     }
 
-    private static function verify_immutability_triggers(): bool
+    private static function create_missing_triggers(): void
     {
         global $wpdb;
-
-        foreach (self::immutability_trigger_definitions() as $suffix => $definition) {
-            $trigger_name = $wpdb->prefix . $suffix;
-
-            $existing = $wpdb->get_row(
-                $wpdb->prepare(
-                    'SELECT EVENT_MANIPULATION, ACTION_TIMING,
-                            EVENT_OBJECT_TABLE, ACTION_STATEMENT
-                     FROM information_schema.TRIGGERS
-                     WHERE TRIGGER_SCHEMA = DATABASE()
-                       AND TRIGGER_NAME = %s
-                     LIMIT 1',
-                    $trigger_name
-                ),
-                ARRAY_A
-            );
-
-            if (
-                !$existing ||
-                $existing['EVENT_MANIPULATION'] !== $definition['event'] ||
-                $existing['ACTION_TIMING'] !== 'BEFORE' ||
-                $existing['EVENT_OBJECT_TABLE'] !== $definition['table'] ||
-                stripos($existing['ACTION_STATEMENT'], 'SIGNAL SQLSTATE') === false
-            ) {
-                return false;
+        $missing = self::missing_triggers();
+        if ($missing === null) {
+            throw new RuntimeException('Cannot verify existing immutable triggers.');
+        }
+        foreach ($missing as $name => $definition) {
+            $sql = "CREATE TRIGGER `{$name}`
+                    BEFORE {$definition['event']} ON `{$definition['table']}`
+                    FOR EACH ROW " . self::TRIGGER_BODY;
+            if ($wpdb->query($sql) === false) {
+                throw new RuntimeException('Could not install an immutable trigger.');
             }
         }
-
-        return true;
     }
+
     private static function verify_schema(): bool
     {
         global $wpdb;
@@ -167,6 +166,19 @@ final class Nexa_CMS_Schema
         ))) !== 'INNODB') {
             return false;
         }
+        // Check the full ordered key. A matching index name alone does not
+        // guarantee one workflow per page or unique revision sequence numbers.
+        $unique = [
+            'contact_submissions' => ['submission_id' => ['submission_id']],
+            'user_page_permissions' => ['user_page' => ['user_id', 'page_id']],
+            'page_drafts' => ['page_id' => ['page_id']],
+            'page_revisions' => [
+                'revision_uuid' => ['revision_uuid'],
+                'page_revision' => ['page_id', 'revision_number'],
+            ],
+            'page_workflow' => ['page_id' => ['page_id']],
+            'workflow_events' => ['event_uuid' => ['event_uuid']],
+        ];
         $required = [
             'contact_submissions' => [
                 'columns' => [
@@ -257,17 +269,28 @@ final class Nexa_CMS_Schema
                 return false;
             }
 
-            $indexes = $wpdb->get_col("SHOW INDEX FROM {$table}", 2);
-
-            if (
-                !is_array($indexes) ||
-                array_diff($definition['indexes'], $indexes)
-            ) {
+            $rows = $wpdb->get_results("SHOW INDEX FROM {$table}", ARRAY_A);
+            if (!$rows || $wpdb->last_error) {
                 return false;
+            }
+            $indexes = [];
+            foreach ($rows as $row) {
+                $indexes[$row['Key_name']][(int) $row['Seq_in_index']] =
+                    (int) $row['Non_unique'] === 0 && $row['Sub_part'] === null
+                        ? $row['Column_name'] : null;
+            }
+            if (array_diff($definition['indexes'], array_keys($indexes))) {
+                return false;
+            }
+            foreach (['PRIMARY' => ['id']] + $unique[$suffix] as $name => $expected) {
+                ksort($indexes[$name]);
+                if (array_values($indexes[$name]) !== $expected) {
+                    return false;
+                }
             }
         }
 
-        return self::verify_immutability_triggers();
+        return self::missing_triggers() === [];
     }
     private static function table(string $suffix): string
     {

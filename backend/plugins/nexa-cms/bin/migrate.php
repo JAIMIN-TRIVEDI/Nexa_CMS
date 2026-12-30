@@ -1,13 +1,13 @@
 <?php
 
 if (PHP_SAPI !== 'cli') {
-    fwrite(STDERR, "CLI execution only.\n");
+    http_response_code(404);
     exit(1);
 }
 
 $mode = $argv[1] ?? '';
 
-if (!in_array($mode, ['--check', '--apply'], true)) {
+if ($argc !== 2 || !in_array($mode, ['--check', '--apply'], true)) {
     fwrite(STDERR, "Usage: migrate.php --check|--apply\n");
     exit(2);
 }
@@ -24,32 +24,18 @@ require_once $wp_load;
 
 global $wpdb;
 
-$identity = $wpdb->get_row(
-    'SELECT CURRENT_USER() AS db_user, DATABASE() AS db_name',
-    ARRAY_A
-);
-
-if (!$identity) {
-    fwrite(STDERR, "Database identity verification failed.\n");
-    exit(1);
-}
-
-if (
-    strpos($identity['db_user'], 'nexa_migrator@') !== 0 ||
-    $identity['db_name'] !== 'nexa_db' ||
-    $wpdb->prefix !== 'nexa_'
-) {
-    fwrite(STDERR, "Unexpected database identity, database, or table prefix. Refusing execution.\n");
-    exit(1);
-}
-
+$wpdb->suppress_errors();
 if (!class_exists('Nexa_CMS_Schema')) {
     fwrite(STDERR, "Nexa CMS schema class is unavailable.\n");
     exit(1);
 }
 
-fwrite(STDOUT, "Database identity verified: {$identity['db_user']}\n");
-fwrite(STDOUT, "Database: {$identity['db_name']}\n");
+if (!Nexa_CMS_Schema::migration_account()) {
+    fwrite(STDERR, "Unexpected migration identity, grants, database, or prefix. Refusing execution.\n");
+    exit(1);
+}
+fwrite(STDOUT, "Database identity verified: nexa_migrator@%\n");
+fwrite(STDOUT, "Database: nexa_db\n");
 
 if ($mode === '--check') {
     if (!Nexa_CMS_Schema::verify_installed_schema()) {
@@ -62,10 +48,18 @@ if ($mode === '--check') {
     exit(0);
 }
 
+if ($wpdb->get_var("SELECT GET_LOCK('nexa_db.schema_migration', 0)") !== '1') {
+    fwrite(STDERR, "Migration lock unavailable. Check for another active migration.\n");
+    exit(1);
+}
 try {
-    Nexa_CMS_Schema::activate();
+    try {
+        Nexa_CMS_Schema::activate();
+    } finally {
+        $wpdb->query("SELECT RELEASE_LOCK('nexa_db.schema_migration')");
+    }
 } catch (Throwable $exception) {
-    fwrite(STDERR, "Migration failed: " . $exception->getMessage() . "\n");
+    fwrite(STDERR, "Migration failed. Inspect installed schema and triggers before retrying.\n");
     exit(1);
 }
 
